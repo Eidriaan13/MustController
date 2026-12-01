@@ -224,6 +224,10 @@ class MainActivity : Activity() {
             setOnClickListener { startActivity(Intent(this@MainActivity, LibraryActivity::class.java)) }
         }
         root.addView(lib, LinearLayout.LayoutParams(-1, dp(52)).apply { topMargin = dp(24) })
+        val snd = mkButton("Sonidos (20 bucles)").apply {
+            setOnClickListener { startActivity(Intent(this@MainActivity, SoundsActivity::class.java)) }
+        }
+        root.addView(snd, LinearLayout.LayoutParams(-1, dp(52)).apply { topMargin = dp(10) })
         val cal = mkButton("Ajustes y latencia").apply {
             setOnClickListener { startActivity(Intent(this@MainActivity, CalibrationActivity::class.java)) }
         }
