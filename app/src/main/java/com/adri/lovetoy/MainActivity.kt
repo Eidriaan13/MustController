@@ -218,10 +218,16 @@ class MainActivity : Activity() {
         slider(root, "Suavidad al bajar", (Cfg.soft * 100).toInt(), 0) { Cfg.soft = it / 100f; prefs.edit().putFloat("soft", it / 100f).apply() }
         slider(root, "Intensidad máxima", (Cfg.cap * 100).toInt(), 10) { Cfg.cap = it / 100f; prefs.edit().putFloat("cap", it / 100f).apply() }
 
+        val lib = mkButton("Biblioteca de canciones").apply {
+            setTextColor(Color.parseColor("#1A0907")); setBackgroundColor(Color.parseColor("#F5B25A"))
+            typeface = Typeface.DEFAULT_BOLD
+            setOnClickListener { startActivity(Intent(this@MainActivity, LibraryActivity::class.java)) }
+        }
+        root.addView(lib, LinearLayout.LayoutParams(-1, dp(52)).apply { topMargin = dp(24) })
         val ex = mkButton("Explorador de comandos").apply {
             setOnClickListener { startActivity(Intent(this@MainActivity, ExplorerActivity::class.java)) }
         }
-        root.addView(ex, LinearLayout.LayoutParams(-1, dp(48)).apply { topMargin = dp(24) })
+        root.addView(ex, LinearLayout.LayoutParams(-1, dp(48)).apply { topMargin = dp(10) })
         refreshButtons()
     }
 

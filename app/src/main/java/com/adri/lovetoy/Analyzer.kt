@@ -1,49 +1,33 @@
 package com.adri.lovetoy
 
-import kotlin.math.PI
-import kotlin.math.cos
+import android.content.SharedPreferences
 import kotlin.math.exp
-import kotlin.math.hypot
-import kotlin.math.log10
 import kotlin.math.max
 import kotlin.math.pow
-import kotlin.math.roundToInt
-import kotlin.math.sin
 
-/** Ajustes compartidos entre la pantalla y el analizador. */
+/** Ajustes compartidos entre las pantallas y el analizador. */
 object Cfg {
     @Volatile var mode = 0      // 0 pulso, 1 ola, 2 intenso
     @Volatile var sens = 0.6f
     @Volatile var soft = 0.5f
     @Volatile var cap = 0.8f
+    @Volatile var advance = 150 // ms que se adelanta la vibracion en el reproductor
+
+    fun load(p: SharedPreferences) {
+        mode = p.getInt("mode", 0)
+        sens = p.getFloat("sens", 0.6f)
+        soft = p.getFloat("soft", 0.5f)
+        cap = p.getFloat("cap", 0.8f)
+        advance = p.getInt("advance", 150)
+    }
 }
 
 /**
- * Convierte audio en un nivel de vibracion 0..1.
- * Es el mismo algoritmo del Laboratorio de ritmo: energia de graves con contraste
- * adaptable, deteccion de golpes y suavizado de subida y bajada.
+ * Convierte audio en directo en un nivel de vibracion 0..1.
+ * Contraste adaptable, deteccion de golpes y suavizado de subida y bajada.
  */
-class Analyzer(private val sr: Int, private val n: Int = 2048) {
-    private val half = n / 2
-    private val win = DoubleArray(n) { i ->
-        val a = 0.16
-        0.5 * (1 - a) - 0.5 * cos(2 * PI * i / (n - 1)) + 0.5 * a * cos(4 * PI * i / (n - 1))
-    }
-    private val re = DoubleArray(n)
-    private val im = DoubleArray(n)
-    private val cosT = DoubleArray(half) { cos(2 * PI * it / n) }
-    private val sinT = DoubleArray(half) { sin(2 * PI * it / n) }
-    private val rev = IntArray(n).also { r ->
-        var bits = 0
-        while ((1 shl bits) < n) bits++
-        for (i in 0 until n) {
-            var x = i; var y = 0
-            for (b in 0 until bits) { y = (y shl 1) or (x and 1); x = x shr 1 }
-            r[i] = y
-        }
-    }
-    private val freq = IntArray(half)
-    private val prev = IntArray(half)
+class Analyzer(sr: Int, private val n: Int = 2048) {
+    private val fx = FeatureExtractor(sr, n)
 
     private var lo = 0.3
     private var hi = 0.6
@@ -56,36 +40,6 @@ class Analyzer(private val sr: Int, private val n: Int = 2048) {
     @Volatile var beat = false
     @Volatile var raw = 0.0
 
-    private fun fft() {
-        for (i in 0 until n) {
-            val j = rev[i]
-            if (j > i) {
-                val a = re[i]; re[i] = re[j]; re[j] = a
-                val b = im[i]; im[i] = im[j]; im[j] = b
-            }
-        }
-        var len = 2
-        while (len <= n) {
-            val h = len / 2
-            val step = n / len
-            var i = 0
-            while (i < n) {
-                for (k in 0 until h) {
-                    val wr = cosT[k * step]
-                    val wi = -sinT[k * step]
-                    val a = i + k
-                    val b = a + h
-                    val tr = re[b] * wr - im[b] * wi
-                    val ti = re[b] * wi + im[b] * wr
-                    re[b] = re[a] - tr; im[b] = im[a] - ti
-                    re[a] += tr; im[a] += ti
-                }
-                i += len
-            }
-            len *= 2
-        }
-    }
-
     private fun clamp(x: Double, a: Double = 0.0, b: Double = 1.0) = max(a, minOf(b, x))
 
     /** x: n muestras en -1..1. dt: segundos entre llamadas. Devuelve nivel 0..1 (ya con el maximo aplicado). */
@@ -94,25 +48,10 @@ class Analyzer(private val sr: Int, private val n: Int = 2048) {
         val sens = Cfg.sens.toDouble()
         val soft = Cfg.soft.toDouble()
         val mode = Cfg.mode
-        for (i in 0 until n) { re[i] = x[i] * win[i]; im[i] = 0.0 }
-        fft()
-        for (k in 0 until half) {
-            val mag = hypot(re[k], im[k]) / n
-            val db = 20 * log10(mag + 1e-12)
-            freq[k] = clamp((db + 100) / 70 * 255, 0.0, 255.0).toInt()
-        }
-        val binHz = sr.toDouble() / n
-        val b0 = max(1, (40 / binHz).roundToInt())
-        val b1 = max(b0 + 1, (170 / binHz).roundToInt())
-        val m1 = (2500 / binHz).roundToInt()
-        var bass = 0.0; var mid = 0.0; var flux = 0.0
-        for (k in b0..b1) bass += freq[k]
-        bass /= (b1 - b0 + 1) * 255.0
-        for (k in b1 + 1..m1) mid += freq[k]
-        mid /= (m1 - b1) * 255.0
-        for (k in 1..b1 + 4) { val d = freq[k] - prev[k]; if (d > 0) flux += d }
-        flux /= (b1 + 4) * 255.0
-        System.arraycopy(freq, 0, prev, 0, half)
+        fx.compute(x)
+        val bass = fx.bass
+        val mid = fx.mid
+        val flux = fx.flux
 
         fluxHist.addLast(flux)
         if (fluxHist.size > 60) fluxHist.removeFirst()
