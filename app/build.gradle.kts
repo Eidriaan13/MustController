@@ -9,10 +9,20 @@ android {
 
     defaultConfig {
         applicationId = "com.adri.lovetoy"
-        minSdk = 26
+        minSdk = 29
         targetSdk = 34
-        versionCode = 1
-        versionName = "0.1"
+        versionCode = 2
+        versionName = "0.2"
+    }
+
+    // Clave de depuracion fija: asi cada version nueva se instala encima de la anterior.
+    signingConfigs {
+        getByName("debug") {
+            storeFile = file("debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
     }
 
     compileOptions {
