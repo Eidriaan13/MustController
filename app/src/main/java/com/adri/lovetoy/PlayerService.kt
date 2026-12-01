@@ -14,7 +14,10 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 
-/** Reproduce una cancion de la biblioteca y manda al juguete su mapa de vibracion, adelantado lo justo. */
+/**
+ * Reproduce canciones de la biblioteca (con cola, bucle y aleatorio) y manda al juguete
+ * el mapa de vibracion de cada una, adelantado los milisegundos del ajuste.
+ */
 class PlayerService : Service() {
 
     companion object {
@@ -26,6 +29,12 @@ class PlayerService : Service() {
         @Volatile var posMs = 0
         @Volatile var durMs = 0
         @Volatile var message = ""
+        @Volatile var queueIds: List<String> = emptyList()
+        @Volatile var queueTitles: List<String> = emptyList()
+        @Volatile var index = 0
+        @Volatile var loopMode = 0      // 0 sin bucle, 1 repetir cancion, 2 repetir cola
+        @Volatile var shuffle = false
+        @Volatile var queueVersion = 0
         const val CH = "lovetoy_player"
 
         /** Recalcula la vibracion con los ajustes actuales (sin cortar la cancion). */
@@ -38,6 +47,11 @@ class PlayerService : Service() {
     private var steps = ByteArray(0)
     private var tx: ToyTx? = null
     private var last = -1
+    private var cal = false
+    private var foreground = false
+    private val base = ArrayList<String>()
+    private val order = ArrayList<String>()
+    private val titles = HashMap<String, String>()
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -50,7 +64,8 @@ class PlayerService : Service() {
                 playing = p.isPlaying
                 val m = map
                 if (m != null && playing) {
-                    val idx = ((pos + Cfg.advance) / m.hopMs).toInt()
+                    var idx = ((pos + Cfg.advance) / m.hopMs).toInt()
+                    if (cal && steps.isNotEmpty()) idx = ((idx % steps.size) + steps.size) % steps.size
                     val s = if (idx >= 0 && idx < steps.size) steps[idx].toInt() else 0
                     step = s
                     if (s != last) { tx?.send(Codes.LADDER[s]); last = s }
@@ -66,27 +81,48 @@ class PlayerService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        when (intent?.action) {
-            "play" -> startPlayback(intent?.getStringExtra("id") ?: "")
+        val i = intent
+        if (i == null) { if (!active) stopSelf(); return START_NOT_STICKY }
+        val act = i.action
+        if (act == "playq" || act == "enqueue" || act == "playcal") ensureForeground()
+        when (act) {
+            "playq" -> {
+                val ids = i.getStringArrayExtra("ids") ?: emptyArray()
+                if (ids.isEmpty()) { if (!active) stopSelf() } else {
+                    val start = i.getIntExtra("start", 0).coerceIn(0, ids.size - 1)
+                    shuffle = i.getBooleanExtra("shuffle", shuffle)
+                    startQueue(ids.toList(), start)
+                }
+            }
+            "enqueue" -> {
+                val id = i.getStringExtra("id") ?: ""
+                if (id.isEmpty()) { if (!active) stopSelf() }
+                else if (!active || order.isEmpty()) startQueue(listOf(id), 0)
+                else { base.add(id); order.add(id); loadTitles(); publishQueue() }
+            }
+            "playcal" -> {
+                base.clear(); order.clear(); base.add(Calibration.ID); order.add(Calibration.ID)
+                index = 0; publishQueue(); startTrack(Calibration.ID)
+            }
+            "next" -> if (active) next() else stopSelf()
+            "prev" -> if (active) prev() else stopSelf()
+            "jump" -> if (active) {
+                val k = i.getIntExtra("idx", -1)
+                if (k >= 0 && k < order.size) { index = k; publishQueue(); startTrack(order[index]) }
+            } else stopSelf()
+            "remove" -> if (active) removeAt(i.getIntExtra("idx", -1)) else stopSelf()
+            "loop" -> { loopMode = (loopMode + 1) % 3; if (!active) stopSelf() }
+            "shuffle" -> { toggleShuffle(); if (!active) stopSelf() }
             "toggle" -> if (active) toggle() else stopSelf()
-            "seek" -> if (active) { mp?.seekTo(intent?.getIntExtra("ms", 0) ?: 0); last = -1 } else stopSelf()
+            "seek" -> if (active) { mp?.seekTo(i.getIntExtra("ms", 0)); last = -1 } else stopSelf()
             "stop" -> shutdown()
             else -> if (!active) stopSelf()
         }
         return START_NOT_STICKY
     }
 
-    private fun toggle() {
-        val p = mp ?: return
-        try { if (p.isPlaying) p.pause() else p.start() } catch (_: Exception) {}
-    }
-
-    fun recompute() {
-        val m = map ?: return
-        steps = Render.steps(m)
-    }
-
-    private fun startPlayback(id: String) {
+    private fun ensureForeground() {
+        if (foreground) return
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         nm.createNotificationChannel(NotificationChannel(CH, "LoveToy reproductor", NotificationManager.IMPORTANCE_LOW))
         val notif = Notification.Builder(this, CH)
@@ -97,19 +133,133 @@ class PlayerService : Service() {
             .build()
         try {
             startForeground(2, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+            foreground = true
         } catch (e: Exception) {
             message = "No se pudo iniciar: ${e.message}"
-            stopSelf(); return
+            stopSelf()
         }
+    }
 
+    private fun loadTitles() {
+        for (m in Library.list(this)) titles[m.id] = m.title
+        titles[Calibration.ID] = "Prueba de sincronía"
+    }
+
+    private fun publishQueue() {
+        queueIds = order.toList()
+        queueTitles = order.map { titles[it] ?: it }
+        queueVersion++
+    }
+
+    private fun startQueue(ids: List<String>, start: Int) {
+        base.clear(); base.addAll(ids)
+        loadTitles()
+        order.clear()
+        if (shuffle) {
+            order.add(ids[start])
+            order.addAll(ids.filterIndexed { k, _ -> k != start }.shuffled())
+            index = 0
+        } else {
+            order.addAll(ids)
+            index = start
+        }
+        publishQueue()
+        startTrack(order[index])
+    }
+
+    private fun toggleShuffle() {
+        shuffle = !shuffle
+        if (order.isEmpty()) return
+        val cur = order[index]
+        if (shuffle) {
+            val rest = order.filterIndexed { k, _ -> k != index }.shuffled()
+            order.clear(); order.add(cur); order.addAll(rest)
+            index = 0
+        } else {
+            order.clear(); order.addAll(base)
+            index = order.indexOf(cur).coerceAtLeast(0)
+        }
+        publishQueue()
+    }
+
+    private fun removeAt(k: Int) {
+        if (k < 0 || k >= order.size) return
+        val id = order.removeAt(k)
+        base.remove(id)
+        if (order.isEmpty()) { shutdown(); return }
+        if (k < index) {
+            index--
+            publishQueue()
+        } else if (k == index) {
+            if (index >= order.size) index = order.size - 1
+            publishQueue()
+            startTrack(order[index])
+        } else publishQueue()
+    }
+
+    private fun next() {
+        if (index + 1 < order.size) { index++; publishQueue(); startTrack(order[index]) }
+        else if (order.size > 1 || loopMode == 2) { index = 0; publishQueue(); startTrack(order[0]) }
+        else mp?.seekTo(0)
+    }
+
+    private fun prev() {
+        if (posMs > 3000 || index == 0) { mp?.seekTo(0); last = -1 }
+        else { index--; publishQueue(); startTrack(order[index]) }
+    }
+
+    private fun onTrackEnd() {
+        if (loopMode == 1) {
+            try { mp?.seekTo(0); mp?.start() } catch (_: Exception) {}
+            last = -1
+            return
+        }
+        if (index + 1 < order.size) {
+            index++; publishQueue(); startTrack(order[index])
+        } else if (loopMode == 2 && order.isNotEmpty()) {
+            if (shuffle) {
+                val cur = order[index]
+                val rest = order.filter { it != cur }.shuffled()
+                order.clear(); order.addAll(rest); order.add(cur)
+            }
+            index = 0; publishQueue(); startTrack(order[0])
+        } else {
+            playing = false
+            step = 0
+            tx?.send(Codes.STOP); last = 0
+        }
+    }
+
+    private fun toggle() {
+        val p = mp ?: return
+        try { if (p.isPlaying) p.pause() else p.start() } catch (_: Exception) {}
+    }
+
+    fun recompute() {
+        val m = map ?: return
+        if (cal) return
+        steps = Render.steps(m)
+    }
+
+    private fun skipOrStop() {
+        if (index + 1 < order.size) { index++; publishQueue(); startTrack(order[index]) } else shutdown()
+    }
+
+    private fun startTrack(id: String) {
+        ensureForeground()
         handler.removeCallbacks(tick)
         try { mp?.release() } catch (_: Exception) {}
         mp = null
 
-        val m = Library.load(this, id)
-        if (m == null) { message = "No encuentro esa canción"; shutdown(); return }
+        val m: SongMap?
+        if (id == Calibration.ID) {
+            m = Calibration.map(this); steps = Calibration.steps(); cal = true
+        } else {
+            m = Library.load(this, id); cal = false
+            if (m != null) steps = Render.steps(m)
+        }
+        if (m == null) { message = "No encuentro esa canción"; skipOrStop(); return }
         map = m
-        steps = Render.steps(m)
         title = m.title
         durMs = m.durationMs.toInt()
         message = ""
@@ -123,13 +273,15 @@ class PlayerService : Service() {
                     .build()
             )
             p.setDataSource(this, Uri.parse(m.uri))
+            p.isLooping = cal
+            p.setOnCompletionListener { onTrackEnd() }
             p.prepare()
-            p.setOnCompletionListener { }
+            durMs = p.duration
             p.start()
             mp = p
         } catch (e: Exception) {
-            message = "No se pudo abrir el audio. ¿Sigue el archivo en el móvil? (${e.message})"
-            shutdown(); return
+            message = "No se pudo abrir «${m.title}». ¿Sigue el archivo en el móvil?"
+            skipOrStop(); return
         }
         if (tx == null) { tx = ToyTx(this).also { it.start() } }
         active = true
@@ -148,6 +300,7 @@ class PlayerService : Service() {
         playing = false
         step = 0
         instance = null
+        foreground = false
         try { stopForeground(STOP_FOREGROUND_REMOVE) } catch (_: Exception) {}
         stopSelf()
     }

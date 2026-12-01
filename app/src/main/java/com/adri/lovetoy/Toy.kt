@@ -49,6 +49,7 @@ class ToyTx(ctx: Context) {
     private var callback: AdvertisingSetCallback? = null
     private var wanted = Codes.STOP
     @Volatile var error: String? = null
+    @Volatile var ready = false
 
     private fun data(code: Int): AdvertiseData = AdvertiseData.Builder()
         .setIncludeDeviceName(false)
@@ -71,6 +72,7 @@ class ToyTx(ctx: Context) {
                 if (status == AdvertisingSetCallback.ADVERTISE_SUCCESS) {
                     set = s
                     error = null
+                    ready = true
                     s?.setAdvertisingData(data(wanted))
                 } else {
                     error = "Error al emitir ($status)"

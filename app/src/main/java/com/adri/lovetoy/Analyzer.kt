@@ -11,14 +11,23 @@ object Cfg {
     @Volatile var sens = 0.6f
     @Volatile var soft = 0.5f
     @Volatile var cap = 0.8f
+    @Volatile var profile = 0   // 0 altavoz del movil, 1 auriculares o altavoz Bluetooth
     @Volatile var advance = 150 // ms que se adelanta la vibracion en el reproductor
+
+    fun defaultAdvance(profile: Int) = if (profile == 0) 150 else 300
 
     fun load(p: SharedPreferences) {
         mode = p.getInt("mode", 0)
         sens = p.getFloat("sens", 0.6f)
         soft = p.getFloat("soft", 0.5f)
         cap = p.getFloat("cap", 0.8f)
-        advance = p.getInt("advance", 150)
+        profile = p.getInt("profile", 0)
+        advance = p.getInt("advance$profile", defaultAdvance(profile))
+    }
+
+    fun saveAdvance(p: SharedPreferences, v: Int) {
+        advance = v
+        p.edit().putInt("advance$profile", v).apply()
     }
 }
 
