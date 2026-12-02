@@ -64,7 +64,8 @@ class PlayerService : Service() {
                 playing = p.isPlaying
                 val m = map
                 if (m != null && playing) {
-                    var idx = ((pos + Cfg.advance) / m.hopMs).toInt()
+                    val adv = if (m.id.startsWith("pat:")) 0 else Cfg.advance
+                    var idx = ((pos + adv) / m.hopMs).toInt()
                     if (cal && steps.isNotEmpty()) idx = ((idx % steps.size) + steps.size) % steps.size
                     val s = if (idx >= 0 && idx < steps.size) steps[idx].toInt() else 0
                     step = s
@@ -143,6 +144,7 @@ class PlayerService : Service() {
     private fun loadTitles() {
         for (m in Library.list(this)) titles[m.id] = m.title
         titles[Calibration.ID] = "Prueba de sincronía"
+        for (k in Patterns.all.indices) titles[Patterns.id(k)] = "Vibración: " + Patterns.all[k].name
     }
 
     private fun publishQueue() {
@@ -254,6 +256,11 @@ class PlayerService : Service() {
         val m: SongMap?
         if (id == Calibration.ID) {
             m = Calibration.map(this); steps = Calibration.steps(); cal = true
+        } else if (id.startsWith("pat:")) {
+            val k = Patterns.index(id)
+            m = if (k in Patterns.all.indices) Patterns.map(this, k) else null
+            if (m != null) steps = Patterns.steps(k)
+            cal = true
         } else {
             m = Library.load(this, id); cal = false
             if (m != null) steps = Render.steps(m)

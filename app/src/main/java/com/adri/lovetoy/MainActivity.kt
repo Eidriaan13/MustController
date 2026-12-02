@@ -224,6 +224,10 @@ class MainActivity : Activity() {
             setOnClickListener { startActivity(Intent(this@MainActivity, LibraryActivity::class.java)) }
         }
         root.addView(lib, LinearLayout.LayoutParams(-1, dp(52)).apply { topMargin = dp(24) })
+        val vib = mkButton("Vibraciones sin sonido").apply {
+            setOnClickListener { startActivity(Intent(this@MainActivity, PatternsActivity::class.java)) }
+        }
+        root.addView(vib, LinearLayout.LayoutParams(-1, dp(52)).apply { topMargin = dp(10) })
         val snd = mkButton("Sonidos (20 bucles)").apply {
             setOnClickListener { startActivity(Intent(this@MainActivity, SoundsActivity::class.java)) }
         }

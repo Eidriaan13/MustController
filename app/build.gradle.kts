@@ -11,8 +11,8 @@ android {
         applicationId = "com.adri.lovetoy"
         minSdk = 29
         targetSdk = 34
-        versionCode = 5
-        versionName = "0.5"
+        versionCode = 6
+        versionName = "0.6"
     }
 
     // Clave de depuracion fija: asi cada version nueva se instala encima de la anterior.
